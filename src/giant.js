@@ -3,6 +3,8 @@ import { sphere, ell, limb, blend, grad, surfaceNets } from './sdf.js'
 import { toon, toonB, mesh, outlineMat, at, ball, INK } from './toon.js'
 
 // Великан лежит на спине вдоль оси X: ступни в -X, макушка в +X.
+export const PIVOT = -2.2 // поясница: всё правее поднимается, когда он садится
+export const SIT = 0.93
 const V = (...a) => new THREE.Vector3(...a)
 export const HEAD = { c: V(11.6, 2.15, 0), R: 3.15 }
 const N = V(-0.08, 0.8, 0.6).normalize() // куда смотрит лицо
@@ -72,19 +74,25 @@ const hair = blend(
 )
 
 const parts = [
-  { f: skin, color: '#FFC7A0', box: [[6, -1.2, -4.4], [15.6, 6, 4.4]], s: 0.13 },
-  ...hands.map((f, i) => ({ f, color: '#FFC7A0', box: [[-4.8, -0.9, i ? -6.7 : 3.4], [-1, 1.7, i ? -3.4 : 6.7]], s: 0.11 })),
-  { f: hoodie, color: '#63CF8A', box: [[-3.8, -1.2, -7.2], [8.9, 3.4, 7.2]], s: 0.15 },
+  { f: skin, up: true, color: '#FFC7A0', box: [[6, -1.2, -4.4], [15.6, 6, 4.4]], s: 0.13 },
+  ...hands.map((f, i) => ({ f, up: true, color: '#FFC7A0', box: [[-4.8, -0.9, i ? -6.7 : 3.4], [-1, 1.7, i ? -3.4 : 6.7]], s: 0.11 })),
+  { f: hoodie, up: true, name: 'hoodie', color: '#63CF8A', box: [[-3.8, -1.2, -7.2], [8.9, 3.4, 7.2]], s: 0.15 },
   { f: pants, color: '#8574E6', box: [[-14, -1.2, -4.6], [-0.2, 2.8, 4.6]], s: 0.14 },
   ...shoes.map((f, i) => ({ f, color: '#FF7A45', box: [[-15, -0.9, i ? -4 : 0.8], [-11.2, 3.2, i ? -0.8 : 4]], s: 0.12 })),
   ...soles.map((f, i) => ({ f, color: '#FFF6E8', box: [[-14.8, -0.9, i ? -4 : 0.8], [-13.5, 3.2, i ? -0.8 : 4]], s: 0.09, sand: false })),
-  { f: hair, color: '#6B4486', box: [[9.6, -1.2, -4.8], [16.9, 7, 4.8]], s: 0.14, sand: false },
+  { f: hair, up: true, color: '#6B4486', box: [[9.6, -1.2, -4.8], [16.9, 7, 4.8]], s: 0.14, sand: false },
   { f: pillow, color: '#FFF3E4', box: [[8.4, -1.4, -5.8], [17.8, 1.7, 5.8]], s: 0.16, sand: false, stripes: '#FFB3CB' },
 ]
 
 export const bodyAll = (x, y, z) => {
   let d = 1e9
   for (const p of parts) d = Math.min(d, p.f(x, y, z))
+  return d
+}
+// только то, что остаётся лежать, когда великан садится
+export const bodyLow = (x, y, z) => {
+  let d = 1e9
+  for (const p of parts) if (!p.up) d = Math.min(d, p.f(x, y, z))
   return d
 }
 
@@ -99,6 +107,37 @@ export function surfaceY(x, z) {
   }
   return y
 }
+export function recolor(geo, color) {
+  const g = geo.clone()
+  paint(g, { color })
+  return g
+}
+
+// лежачая часть и часть, которая поднимается вокруг поясницы
+export function makeRig(lowers, uppers) {
+  const root = new THREE.Group()
+  const pivot = new THREE.Group()
+  const upper = new THREE.Group()
+  pivot.position.x = PIVOT
+  upper.position.x = -PIVOT
+  pivot.add(upper)
+  root.add(...lowers, pivot)
+  upper.add(...uppers)
+  return { root, upper, pivot, sit: (k) => (pivot.rotation.z = k * SIT) }
+}
+
+// лицо: спит, устал или проснулся
+export function setFace(upper, eyes) {
+  const f = (n) => upper.getObjectByName(n)
+  f('closed').visible = eyes === 'closed'
+  f('open').visible = eyes !== 'closed'
+  f('open').scale.set(1, 1, 1)
+  for (const e of f('open').children) e.scale.y = eyes === 'tired' ? 0.48 : 1
+  f('mouthO').visible = eyes === 'closed'
+  f('smile').visible = eyes === 'open'
+  f('frown').visible = eyes === 'tired'
+}
+
 export const normalAt = (x, y, z) => grad(bodyAll, x, y, z)
 
 const sand = new THREE.Color('#FFE2A1')
@@ -119,59 +158,86 @@ function paint(geo, p) {
 }
 
 export function buildGiant() {
-  const g = new THREE.Group()
+  const lower = new THREE.Group()
+  const upper = new THREE.Group()
   const mat = toonB({ vertexColors: true })
   for (const p of parts) {
     const geo = surfaceNets(p.f, p.box[0], p.box[1], p.s)
     paint(geo, p)
     const m = new THREE.Mesh(geo, mat)
     m.castShadow = m.receiveShadow = true
+    if (p.name) m.name = p.name
     m.add(new THREE.Mesh(geo, outlineMat(0.075, true)))
-    g.add(m)
+    ;(p.up ? upper : lower).add(m)
   }
 
   const ink = new THREE.MeshBasicMaterial({ color: INK })
-  const stroke = (pts, r, material = ink) => {
-    const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, r, 8), material)
-    g.add(t)
-    for (const e of [pts[0], pts.at(-1)]) at(new THREE.Mesh(ball(r, 8, 6), material), e.x, e.y, e.z, g)
-    return t
+  const stroke = (parent, pts, r, material = ink) => {
+    parent.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, r, 8), material))
+    for (const e of [pts[0], pts.at(-1)]) at(new THREE.Mesh(ball(r, 8, 6), material), e.x, e.y, e.z, parent)
   }
+  const named = (name) => {
+    const g = new THREE.Group()
+    g.name = name
+    upper.add(g)
+    return g
+  }
+  const facing = (m, r, u, lift) => {
+    const d = dirOnHead(r, u)
+    m.position.copy(HEAD.c).addScaledVector(d, HEAD.R + lift)
+    m.lookAt(m.position.clone().add(d))
+    return m
+  }
+  const closed = named('closed'), open = named('open'), smile = named('smile'), frown = named('frown')
   const hairInk = toon('#6B4486')
+  const white = new THREE.MeshBasicMaterial({ color: '#ffffff' })
   for (const s of sides) {
     // спящие глаза дугой вниз и ресницы
     const eye = (u, lift = 0.05) => onHead(s * 0.36 + u * 0.17, 0.2 - 0.1 * (1 - u * u), lift)
-    stroke([-1, -0.6, -0.2, 0.2, 0.6, 1].map((u) => eye(u)), 0.095)
-    for (const u of [-0.55, 0.05, 0.65]) stroke([eye(u), onHead(s * 0.36 + u * 0.23, 0.01 - 0.05 * (1 - u * u), 0.06)], 0.045)
-    stroke([-1, -0.5, 0, 0.5, 1].map((u) => onHead(s * 0.38 + u * 0.15, 0.4 + 0.05 * (1 - u * u), 0.04)), 0.075, hairInk)
-    const cheek = new THREE.Mesh(ball(0.46, 20, 14), new THREE.MeshBasicMaterial({ color: '#FF8FA8' }))
-    const d = dirOnHead(s * 0.6, -0.13)
-    cheek.position.copy(HEAD.c).addScaledVector(d, HEAD.R - 0.02)
+    stroke(closed, [-1, -0.6, -0.2, 0.2, 0.6, 1].map((u) => eye(u)), 0.095)
+    for (const u of [-0.55, 0.05, 0.65]) stroke(closed, [eye(u), onHead(s * 0.36 + u * 0.23, 0.01 - 0.05 * (1 - u * u), 0.06)], 0.045)
+    stroke(upper, [-1, -0.5, 0, 0.5, 1].map((u) => onHead(s * 0.38 + u * 0.15, 0.46 + 0.05 * (1 - u * u), 0.04)), 0.075, hairInk)
+
+    // открытый глаз
+    const e = facing(new THREE.Group(), s * 0.36, 0.16, -0.02)
+    const rim = new THREE.Mesh(ball(0.55, 24, 18), ink)
+    rim.scale.set(1.12, 1.2, 0.24)
+    const ball1 = at(new THREE.Mesh(ball(0.55, 24, 18), white), 0, 0, 0.05)
+    ball1.scale.set(0.99, 1.07, 0.28)
+    const iris = at(new THREE.Mesh(ball(0.3, 18, 14), ink), 0, -0.04, 0.18)
+    iris.scale.z = 0.3
+    const glint = at(new THREE.Mesh(ball(0.1, 10, 8), white), 0.1, 0.1, 0.27)
+    const glint2 = at(new THREE.Mesh(ball(0.045, 8, 6), white), -0.08, -0.14, 0.27)
+    e.add(rim, ball1, iris, glint, glint2)
+    open.add(e)
+
+    const cheek = facing(new THREE.Mesh(ball(0.46, 20, 14), new THREE.MeshBasicMaterial({ color: '#FF8FA8' })), s * 0.63, -0.15, -0.02)
     cheek.scale.set(1, 0.66, 0.14)
-    cheek.lookAt(cheek.position.clone().add(d))
-    g.add(cheek)
+    upper.add(cheek)
   }
-  const mouth = new THREE.Mesh(ball(0.32, 20, 14), new THREE.MeshBasicMaterial({ color: '#7A2E52' }))
-  const md = dirOnHead(0, -0.4)
-  mouth.position.copy(HEAD.c).addScaledVector(md, HEAD.R - 0.03)
-  mouth.lookAt(mouth.position.clone().add(md))
-  g.add(mouth)
+  const mouth = facing(new THREE.Mesh(ball(0.32, 20, 14), new THREE.MeshBasicMaterial({ color: '#7A2E52' })), 0, -0.4, -0.03)
+  mouth.name = 'mouthO'
+  upper.add(mouth)
+  stroke(smile, [-1, -0.6, -0.2, 0.2, 0.6, 1].map((u) => onHead(u * 0.34, -0.34 - 0.14 * (1 - u * u), 0.07)), 0.11)
+  stroke(frown, [-1, -0.5, 0, 0.5, 1].map((u) => onHead(u * 0.24, -0.48 + 0.08 * (1 - u * u), 0.07)), 0.09)
 
   // ворот и шнурки худи
   const collar = mesh(new THREE.TorusGeometry(1.42, 0.3, 12, 40), '#3FAE73', { ol: 0.05 })
   collar.rotation.y = Math.PI / 2
-  at(collar, 7.55, 0.95, 0, g)
+  collar.name = 'collar'
+  at(collar, 7.55, 0.95, 0, upper)
   for (const s of sides) {
     const pts = [[7.35, 0.45], [6.75, 0.62], [6.1, 0.78], [5.55, 0.9]].map(([x, z]) => V(x, surfaceY(x, z * s) + 0.12, z * s))
-    stroke(pts, 0.085, toonB({ color: '#FFF8EE' }))
-    at(mesh(ball(0.2), '#FFF8EE'), pts.at(-1).x - 0.1, pts.at(-1).y, pts.at(-1).z, g)
+    stroke(upper, pts, 0.085, toonB({ color: '#FFF8EE' }))
+    at(mesh(ball(0.2), '#FFF8EE'), pts.at(-1).x - 0.1, pts.at(-1).y, pts.at(-1).z, upper)
   }
   // шнурки кроссовок
   for (const s of sides)
     for (const y of [1.0, 1.55, 2.1]) {
       const pts = [-0.55, 0, 0.55].map((z) => V(-12.55 + (y - 1) * -0.22 + (z ? -0.12 : 0.1), y + 0.15, s * 2.38 + z))
-      stroke(pts, 0.085, toon('#FFF8EE'))
+      stroke(lower, pts, 0.085, toon('#FFF8EE'))
     }
 
-  return { group: g, mouth }
+  setFace(upper, 'closed')
+  return { lower, upper, mouth }
 }

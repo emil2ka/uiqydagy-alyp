@@ -1,20 +1,13 @@
 import * as THREE from 'three'
-import { bodyAll } from './giant.js'
 import { mesh, at, ball } from './toon.js'
 
 const X0 = -40, Z0 = -30, W = 80, H = 60, NX = 400, NZ = 300
 
 // карта расстояний до берега — по ней рисуется пена и мелководье
-function shoreMap(yaw, islets) {
+export function shoreMap(land) {
   const d = new Float32Array(NX * NZ)
-  const c = Math.cos(yaw), s = Math.sin(yaw)
   for (let j = 0; j < NZ; j++)
-    for (let i = 0; i < NX; i++) {
-      const wx = X0 + ((i + 0.5) / NX) * W, wz = Z0 + ((j + 0.5) / NZ) * H
-      const x = c * wx - s * wz, z = s * wx + c * wz
-      const land = (Math.abs(x) < 19 && Math.abs(z) < 8 && bodyAll(x, 0.05, z) < 0) || islets.some((o) => Math.hypot(x - o.x, z - o.z) < o.r)
-      d[j * NX + i] = land ? 0 : 1e6
-    }
+    for (let i = 0; i < NX; i++) d[j * NX + i] = land(X0 + ((i + 0.5) / NX) * W, Z0 + ((j + 0.5) / NZ) * H) ? 0 : 1e6
   const step = W / NX
   const relax = (i, j, di, dj, cost) => {
     const a = i + di, b = j + dj
@@ -37,9 +30,12 @@ function shoreMap(yaw, islets) {
   return t
 }
 
-export function buildSea(scene, yaw, islets) {
+export function buildSea(scene) {
   const uniforms = {
-    uDist: { value: shoreMap(yaw, islets) },
+    uDist: { value: null },
+    uDist2: { value: null },
+    uMix: { value: 0 },
+    uNight: { value: 0 },
     uTime: { value: 0 },
     uShallow: { value: new THREE.Color('#A8F0E4') },
     uMid: { value: new THREE.Color('#47C3D0') },
@@ -51,10 +47,10 @@ export function buildSea(scene, yaw, islets) {
       uniforms,
       vertexShader: 'varying vec2 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `
-        uniform sampler2D uDist; uniform float uTime; uniform vec3 uShallow, uMid, uDeep; varying vec2 vW;
+        uniform sampler2D uDist, uDist2; uniform float uTime, uMix, uNight; uniform vec3 uShallow, uMid, uDeep; varying vec2 vW;
         void main(){
           vec2 uv = (vW - vec2(${X0}.0, ${Z0}.0)) / vec2(${W}.0, ${H}.0);
-          float d = (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) ? texture2D(uDist, uv).r * 6.0 : 6.0;
+          float d = (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) ? mix(texture2D(uDist, uv).r, texture2D(uDist2, uv).r, uMix) * 6.0 : 6.0;
           float r = length((vW - vec2(1.0, -1.0)) * vec2(0.75, 1.0));
           vec3 col = mix(uMid, uDeep, smoothstep(9.0, 40.0, r));
           col = mix(uShallow, col, smoothstep(0.3, 3.1, d));
@@ -71,6 +67,7 @@ export function buildSea(scene, yaw, islets) {
           float arc = abs(q.y - 0.085 * sin(q.x * 7.5 + uTime * 1.5 + h * 6.0));
           float dash = step(0.5, h) * (1.0 - smoothstep(0.035, 0.06, arc)) * (1.0 - smoothstep(0.3, 0.55, abs(q.x))) * smoothstep(1.9, 2.6, d);
           col = mix(col, vec3(1.0), clamp(foam * 0.97 + ring * 0.8 + dash * 0.6, 0.0, 1.0));
+          col = mix(col, col * vec3(0.2, 0.25, 0.55) + vec3(0.004, 0.006, 0.03), uNight);
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -94,8 +91,17 @@ export function buildSea(scene, yaw, islets) {
     return { c, x, s }
   })
 
-  return (t) => {
-    uniforms.uTime.value = t
-    clouds.forEach((k, i) => (k.c.position.x = k.x + Math.sin(t * 0.07 + i * 2) * 2.2))
+  return {
+    update(t) {
+      uniforms.uTime.value = t
+      clouds.forEach((k, i) => (k.c.position.x = k.x + Math.sin(t * 0.07 + i * 2) * 2.2))
+    },
+    setMaps(a, b = a) {
+      uniforms.uDist.value = a
+      uniforms.uDist2.value = b
+    },
+    set mix(v) { uniforms.uMix.value = v },
+    set night(v) { uniforms.uNight.value = v },
+    set clouds(v) { for (const k of clouds) k.c.visible = v },
   }
 }

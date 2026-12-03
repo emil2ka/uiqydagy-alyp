@@ -36,11 +36,16 @@ export function toon(color, extra) {
   return mats.get(key)
 }
 export const toonB = (opts) => patch(new THREE.MeshToonMaterial({ gradientMap: GRAD, ...opts }), { breathe: true })
+export const basicB = (opts) => patch(new THREE.MeshBasicMaterial(opts), { breathe: true })
 
 const lines = new Map()
 export function outlineMat(w = 0.04, breathe = false) {
   const k = w.toFixed(4) + breathe
-  if (!lines.has(k)) lines.set(k, patch(new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide }), { line: w, breathe }))
+  if (!lines.has(k)) {
+    const m = patch(new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide }), { line: w, breathe })
+    m.userData.line = w
+    lines.set(k, m)
+  }
   return lines.get(k)
 }
 
@@ -67,6 +72,16 @@ export const cone = (r, h, n = 18) => new THREE.ConeGeometry(r, h, n)
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 export const lerp = (a, b, k) => a + (b - a) * k
 export const ss = (k) => k * k * (3 - 2 * k)
+
+const Qf = new THREE.Quaternion(), Pf = new THREE.Vector3()
+// персонаж на склоне поворачивается лицом к камере, как бы ни лежал великан
+export function faceCamera(obj, camera) {
+  obj.parent.updateWorldMatrix(true, false)
+  Pf.setFromMatrixPosition(obj.matrixWorld)
+  Pf.subVectors(camera.position, Pf).applyQuaternion(obj.parent.getWorldQuaternion(Qf).invert())
+  obj.rotation.order = 'YXZ'
+  obj.rotation.set(-0.55 * Math.atan2(Pf.y, Math.hypot(Pf.x, Pf.z)), Math.atan2(Pf.x, Pf.z), 0)
+}
 
 export function rng(seed) {
   return () => {

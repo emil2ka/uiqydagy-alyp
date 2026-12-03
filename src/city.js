@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { surfaceY, normalAt, bodyAll, HEAD, dirOnHead } from './giant.js'
+import { surfaceY, normalAt, bodyAll, HEAD, dirOnHead, PIVOT } from './giant.js'
+import { mergeStatic } from './merge.js'
 import { toon, toonB, mesh, at, ball, cyl, cone, rbox, rng, breatheW, uBreath, INK } from './toon.js'
 
 export const YAW = 0.43 // поворот великана на экране; постройки с фасадом доворачиваются обратно
@@ -30,13 +31,17 @@ function face(parent, r, y, z, spread = 0.34) {
   smile.rotation.z = Math.PI
 }
 
-export function buildCity(world) {
-  const g = new THREE.Group()
+export function buildCity() {
   const R = rng(7)
-  const riders = [] // всё, что поднимается вместе с грудью
+  const riders = [] // всё живое, что поднимается вместе с грудью
   const ticks = []
+  const group = () => new THREE.Group()
+  const st = { low: group(), up: group(), lungs: group() } // неподвижное — потом склеивается
+  const dyn = { low: group(), up: group(), sea: group() } // то, что шевелится
+  const refs = { beacons: [], microbes: [], lighthouses: [] }
+  const partOf = (x) => (x > PIVOT ? 'up' : 'low')
 
-  function place(obj, x, z, { tilt = 0.55, sink = 0.07, yaw = 0 } = {}) {
+  function place(obj, x, z, { tilt = 0.55, sink = 0.07, yaw = 0, part = partOf(x), bucket, live = false } = {}) {
     const y = surfaceY(x, z) ?? 0
     const up = Y.clone().lerp(normalAt(x, y, z), tilt).normalize()
     const holder = new THREE.Group()
@@ -44,8 +49,11 @@ export function buildCity(world) {
     obj.rotation.y += yaw
     holder.add(obj)
     holder.position.set(x, y - sink, z)
-    g.add(holder)
-    if (breatheW(x, z) > 0.015) riders.push({ o: holder, y: y - sink, w: breatheW(x, z) })
+    if (!live) st[bucket || part].add(holder)
+    else {
+      dyn[part].add(holder)
+      if (part === 'up' && breatheW(x, z) > 0.015) riders.push({ o: holder, y: y - sink, w: breatheW(x, z) })
+    }
     return holder
   }
 
@@ -97,34 +105,39 @@ export function buildCity(world) {
     pts.forEach((p, i) => (p.y = ys[i]))
     const curve = new THREE.CatmullRomCurve3(pts)
     const geo = new THREE.TubeGeometry(curve, n * 2, 0.16, 8)
-    const m = mesh(geo, null, { mat: roadMat, ol: 0.035, breathe: true, cast: false })
-    g.add(m)
-    for (const p of [pts[0], pts[n]]) g.add(mesh(ball(0.16, 10, 8).translate(p.x, p.y, p.z), null, { mat: roadMat, ol: 0.035, breathe: true, cast: false }))
-    return { curve, len: curve.getLength(), pts }
+    const part = partOf(way[way.length - 1][0])
+    st[part].add(mesh(geo, null, { mat: roadMat, ol: 0.035, breathe: true, cast: false }))
+    for (const p of [pts[0], pts[n]]) st[part].add(mesh(ball(0.16, 10, 8).translate(p.x, p.y, p.z), null, { mat: roadMat, ol: 0.035, breathe: true, cast: false }))
+    return { curve, len: curve.getLength(), pts, part }
   })
   const nearRoad = (x, z, d) => roads.some((r) => r.pts.some((p) => Math.hypot(p.x - x, p.z - z) < d))
 
   // бусины пульса бегут от сердца
-  const beads = []
-  roads.forEach((r) => {
-    const n = Math.max(2, Math.round(r.len / 1.15))
-    for (let i = 0; i < n; i++) beads.push({ r, s: i / n })
-  })
-  const beadMesh = new THREE.InstancedMesh(ball(0.095, 10, 8), new THREE.MeshBasicMaterial({ color: '#FFF1F4' }), beads.length)
-  beadMesh.frustumCulled = false
-  g.add(beadMesh)
-  const M = new THREE.Matrix4()
   let flow = 0
-  ticks.push((t, dt, beat) => {
-    flow += dt * (0.45 + beat * 3.2)
-    beads.forEach((b, i) => {
-      const s = (b.s + flow / b.r.len) % 1
-      const p = b.r.curve.getPointAt(s)
-      const k = Math.min(1, Math.min(s, 1 - s) * 9) * (1 + beat * 0.35)
-      M.makeScale(k, k, k).setPosition(p.x, p.y + 0.13 + uBreath.value * breatheW(p.x, p.z), p.z)
-      beadMesh.setMatrixAt(i, M)
-    })
-    beadMesh.instanceMatrix.needsUpdate = true
+  const M = new THREE.Matrix4()
+  const beadSets = ['up', 'low'].map((part) => {
+    const beads = []
+    for (const r of roads.filter((o) => o.part === part)) {
+      const n = Math.max(2, Math.round(r.len / 1.15))
+      for (let i = 0; i < n; i++) beads.push({ r, s: i / n })
+    }
+    const m = new THREE.InstancedMesh(ball(0.095, 10, 8), new THREE.MeshBasicMaterial({ color: '#FFF1F4' }), beads.length)
+    m.frustumCulled = false
+    dyn[part].add(m)
+    return { beads, m }
+  })
+  ticks.push((t, dt, o) => {
+    flow += dt * (0.45 + o.beat * 3.2 + o.run * 2.6)
+    for (const { beads, m } of beadSets) {
+      beads.forEach((b, i) => {
+        const s = (b.s + flow / b.r.len) % 1
+        const p = b.r.curve.getPointAt(s)
+        const k = Math.min(1, Math.min(s, 1 - s) * 9) * (1 + o.beat * 0.35 + o.run * 0.45)
+        M.makeScale(k, k, k).setPosition(p.x, p.y + 0.13 + uBreath.value * breatheW(p.x, p.z), p.z)
+        m.setMatrixAt(i, M)
+      })
+      m.instanceMatrix.needsUpdate = true
+    }
   })
 
   // ---------- жүрек алаңы ----------
@@ -148,6 +161,7 @@ export function buildCity(world) {
     at(mesh(cyl(1.5, 1.7, 0.5, 40), '#FFF1DC', { ol: 0.05 }), 0, 0.02, 0, plaza)
     at(mesh(cyl(0.34, 0.46, 0.36, 18), '#FFB1C3', { ol: 0.04 }), 0, 0.42, 0, plaza)
     const heart = new THREE.Group()
+    heart.name = 'heart'
     heart.add(mesh(geo, '#FF4568', { ol: 0.065 }))
     face(heart, 1.55, 0.28, 0.58, 0.28)
     heart.scale.setScalar(0.94)
@@ -162,9 +176,9 @@ export function buildCity(world) {
       m.userData.o = o
       return at(m, 0, 0.35, 0, plaza)
     })
-    place(plaza, 2.65, 0.2, { tilt: 0.1, sink: 0.12, yaw: -YAW })
-    ticks.push((t, dt, beat) => {
-      heart.scale.setScalar(0.94 * (1 + beat * 0.13))
+    refs.plaza = place(plaza, 2.65, 0.2, { tilt: 0.1, sink: 0.12, yaw: -YAW, live: true })
+    ticks.push((t, dt, o) => {
+      heart.scale.setScalar(0.94 * (1 + o.beat * (0.13 + o.run * 0.1)))
       for (const r of rings) {
         const p = (t / 2.1 + r.userData.o) % 1
         r.scale.setScalar(1.3 + p * 1.5)
@@ -181,7 +195,7 @@ export function buildCity(world) {
       const x = 5.1 + Math.cos(a) * q * 1.5, z = s * 2.35 + Math.sin(a) * q * 1.15
       if (put.some((p) => Math.hypot(p[0] - x, p[1] - z) < 0.5) || nearRoad(x, z, 0.36)) continue
       put.push([x, z])
-      place(tree(['#FF8DBB', '#FFA9CE', '#FF74A8'][put.length % 3], 0.85 + R() * 0.4), x, z)
+      place(tree(['#FF8DBB', '#FFA9CE', '#FF74A8'][put.length % 3], 0.85 + R() * 0.4), x, z, { bucket: 'lungs' })
     }
   }
 
@@ -216,9 +230,9 @@ export function buildCity(world) {
 
   // ---------- стадион на поясе ----------
   {
-    const st = new THREE.Group()
+    const field = new THREE.Group()
     const disc = (r, h, color, sx, sz, y, ol = 0.04) => {
-      const m = at(mesh(cyl(r, r, h, 48), color, { ol }), 0, y, 0, st)
+      const m = at(mesh(cyl(r, r, h, 48), color, { ol }), 0, y, 0, field)
       m.geometry.scale(sx, 1, sz)
     }
     disc(1, 0.85, '#FF8D63', 1.42, 1.92, -0.12)
@@ -226,24 +240,26 @@ export function buildCity(world) {
     for (const k of [1.06, 1.24]) {
       const l = new THREE.Mesh(new THREE.TorusGeometry(1, 0.018, 5, 72), white)
       l.geometry.rotateX(Math.PI / 2).scale(k, 1, k * 1.38)
-      at(l, 0, 0.32, 0, st)
+      at(l, 0, 0.32, 0, field)
     }
     for (const s of [-1, 1]) {
-      at(mesh(rbox(0.7, 0.06, 0.06, 0.02), '#ffffff', { ol: 0.018 }), 0, 0.66, s * 1.05, st)
-      for (const x of [-0.34, 0.34]) at(mesh(rbox(0.06, 0.34, 0.06, 0.02), '#ffffff', { ol: 0.018 }), x, 0.52, s * 1.05, st)
+      at(mesh(rbox(0.7, 0.06, 0.06, 0.02), '#ffffff', { ol: 0.018 }), 0, 0.66, s * 1.05, field)
+      for (const x of [-0.34, 0.34]) at(mesh(rbox(0.06, 0.34, 0.06, 0.02), '#ffffff', { ol: 0.018 }), x, 0.52, s * 1.05, field)
     }
-    const ballM = at(mesh(ball(0.14, 12, 10), '#ffffff', { ol: 0.026 }), 0, 0.5, 0, st)
+    const ballM = at(mesh(ball(0.14, 12, 10), '#ffffff', { ol: 0.026 }), 0, 0.5, 0, field)
     const run = ['#FFD43B', '#4FA8FF', '#FF4F9A', '#8BD450'].map((c, i) => {
       const p = new THREE.Group()
       at(mesh(ball(0.19, 14, 11), c, { ol: 0.03 }), 0, 0.2, 0, p)
       face(p, 0.19, 0.23, 0.175)
-      st.add(p)
+      field.add(p)
       return { p, o: i / 4 }
     })
-    place(st, -3.45, 0, { tilt: 0.12, sink: 0.22 })
-    ticks.push((t) => {
+    refs.stadium = place(field, -3.45, 0, { tilt: 0.12, sink: 0.22, live: true })
+    let lap = 0
+    ticks.push((t, dt, s) => {
+      lap += dt * (0.16 + s.run * 0.42)
       for (const { p, o } of run) {
-        const a = (t * 0.16 + o) * Math.PI * 2
+        const a = (lap + o) * Math.PI * 2
         p.position.set(Math.cos(a) * 1.15, 0.32 + Math.abs(Math.sin(t * 9 + o * 20)) * 0.13, Math.sin(a) * 1.6)
         p.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a))
       }
@@ -291,7 +307,7 @@ export function buildCity(world) {
       p.userData.y = y
       return p
     })
-    place(f, -8.2, 2.2, { tilt: 0.14, sink: 0.3, yaw: -YAW * 0.6 })
+    refs.fortress = place(f, -8.2, 2.2, { tilt: 0.14, sink: 0.3, yaw: -YAW * 0.6, live: true })
     ticks.push((t) => {
       flag.rotation.y = Math.sin(t * 3.2) * 0.35
       guards.forEach((p, i) => (p.position.y = p.userData.y + Math.max(0, Math.sin(t * 3 + i * 2.1)) * 0.12))
@@ -325,8 +341,9 @@ export function buildCity(world) {
     const mouth = at(new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.035, 6, 12, Math.PI), black), 0, -0.24, 0.5, m)
     mouth.scale.y = 0.7
     m.scale.setScalar(s)
-    at(m, x, 0.25, z, g)
+    at(m, x, 0.25, z, dyn.sea)
     m.rotation.y = -YAW - 0.15
+    refs.microbes.push({ m, x, z, s })
     ticks.push((t) => {
       m.position.y = 0.2 + Math.sin(t * 1.8 + i * 1.7) * 0.14
       m.rotation.z = Math.sin(t * 1.3 + i) * 0.16
@@ -341,14 +358,15 @@ export function buildCity(world) {
     }
     return HEAD.c.clone().addScaledVector(dir, HEAD.R)
   }
-  const onHair = (obj, r, u, n, tilt = 0.6, sink = 0.08) => {
+  const onHair = (obj, r, u, n, tilt = 0.6, sink = 0.08, live = false) => {
     const d = dirOnHead(r, u, n)
     const up = Y.clone().lerp(d, tilt).normalize()
     const h = new THREE.Group()
     h.quaternion.setFromUnitVectors(Y, up)
     h.add(obj)
     h.position.copy(headPoint(d)).addScaledVector(up, -sink)
-    g.add(h)
+    ;(live ? dyn.up : st.up).add(h)
+    return h
   }
   {
     const o = new THREE.Group()
@@ -360,7 +378,7 @@ export function buildCity(world) {
     tube.rotation.set(0.35, 0, -0.62)
     for (const x of [-0.35, 0.1]) at(mesh(rbox(0.2, 0.26, 0.06, 0.08), '#FFE680', { ol: 0.02 }), x, 0.3, 0.93, o)
     const stars = [0, 1, 2].map((i) => at(mesh(new THREE.OctahedronGeometry(0.17), '#FFE15A', { ol: 0.028 }), 0, 2, 0, o))
-    onHair(o, 0.05, 0.86, 0.66, 0.42, 0.14)
+    refs.observatory = onHair(o, 0.05, 0.86, 0.66, 0.42, 0.14, true)
     ticks.push((t) =>
       stars.forEach((s, i) => {
         const a = t * 0.7 + (i * Math.PI * 2) / 3
@@ -389,7 +407,7 @@ export function buildCity(world) {
   }
   ;[[13.2, 4.55], [13.2, -4.55]].forEach(([x, z], i) => {
     const { l, beam } = lighthouse()
-    place(l, x, z, { tilt: 0.15, sink: 0.12 })
+    refs.lighthouses.push({ holder: place(l, x, z, { tilt: 0.15, sink: 0.12, part: 'low', live: true }), beam })
     ticks.push((t) => (beam.rotation.y = t * 0.8 + i * Math.PI))
   })
 
@@ -410,11 +428,22 @@ export function buildCity(world) {
     at(halo, 0, 2.46, 0, n)
     at(tree('#52C98A', 0.9), 0.68, 0.34, 0.2, n)
     at(tree('#3DB6A0', 0.65, 1), -0.62, 0.35, 0.35, n)
-    at(n, b.x, 0, b.z, g)
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.85, 0.3, 11, 24, 1, true).translate(0, 5.5, 0),
+      new THREE.MeshBasicMaterial({ color: b.color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    )
+    at(column, 0, 2.5, 0, n)
+    at(n, b.x, 0, b.z, dyn.sea)
+    const state = { lit: 0 }
+    refs.beacons.push(state)
     ticks.push((t) => {
       const k = 0.5 + 0.5 * Math.sin(t * 2.2 + i * 2.1)
-      halo.scale.setScalar(0.9 + k * 0.45)
-      lamp.scale.setScalar(1 + k * 0.05)
+      halo.scale.setScalar(0.9 + k * 0.45 + state.lit * 1.1)
+      halo.material.opacity = 0.2 + state.lit * 0.3
+      lamp.scale.setScalar(1 + k * 0.05 + state.lit * 0.22)
+      column.visible = state.lit > 0.01
+      column.material.opacity = state.lit * (0.36 + k * 0.1)
+      column.scale.set(0.5 + state.lit * 0.5, state.lit, 0.5 + state.lit * 0.5)
     })
   })
 
@@ -448,7 +477,8 @@ export function buildCity(world) {
     const scr = at(new THREE.Mesh(rbox(0.95, 0.05, 1.8, 0.02), new THREE.MeshBasicMaterial({ color: '#9FE8FF' })), 0, 0.1, 0, ph)
     for (let i = 0; i < 4; i++) at(new THREE.Mesh(rbox(0.62 - (i % 2) * 0.2, 0.02, 0.14, 0.008), white), -(i % 2) * 0.1, 0.13, -0.55 + i * 0.34, ph)
     ph.rotation.set(0, 0.25, 0.08)
-    at(ph, -2.45, 1.28, 5.2, g)
+    at(ph, -2.45, 1.28, 5.2, dyn.low)
+    refs.phone = ph
     ticks.push((t) => scr.material.color.setHSL(0.54, 1, 0.78 + Math.sin(t * 2.4) * 0.07))
   }
 
@@ -463,12 +493,14 @@ export function buildCity(world) {
     if (i % 3 === 0) at(mesh(ball(0.12, 12, 10), '#9FE3FF', { ol: 0.024 }), 0, 0.37, 0, body)
     at(body, 0, 0.34, 0, p)
     for (const s of [-1, 1]) at(mesh(ball(0.07, 8, 6), '#C9304C', { ol: 0.018 }), s * 0.1, 0.07, 0.03, p)
-    g.add(p)
-    return { p, body, r: roads[i % roads.length], s: R(), v: 0.35 + R() * 0.3 }
+    const r = roads[i % roads.length]
+    dyn[r.part].add(p)
+    return { p, body, r, s: R(), v: 0.35 + R() * 0.3, u: 0 }
   })
-  ticks.push((t) => {
+  ticks.push((t, dt, o) => {
     for (const f of folk) {
-      const u = (f.s + (t * f.v) / f.r.len) % 2
+      f.u += (dt * f.v * (1 + o.run * 2.4)) / f.r.len
+      const u = (f.s + f.u) % 2
       const s = u < 1 ? u : 2 - u
       const q = f.r.curve.getPointAt(s)
       f.p.position.set(q.x, q.y + 0.1 + uBreath.value * breatheW(q.x, q.z), q.z)
@@ -490,22 +522,26 @@ export function buildCity(world) {
       back.scale.set(1.24, 1.24, 0.8)
       back.position.z = -0.1
       z.add(back)
-      g.add(z)
+      dyn.up.add(z)
       return { z, o: i / 3 }
     })
-    ticks.push((t) => {
+    ticks.push((t, dt, st) => {
       for (const { z, o } of zs) {
         const p = (t / 5.4 + o) % 1
         z.position.set(from.x + p * 2.2 + Math.sin(p * 9) * 0.35, from.y + p * 3.6, from.z - p * 1.6)
-        z.scale.setScalar(Math.sin(Math.min(1, p * 1.15) * Math.PI) * (0.55 + p * 0.85))
+        z.scale.setScalar(Math.sin(Math.min(1, p * 1.15) * Math.PI) * (0.55 + p * 0.85) * st.sleep)
         z.rotation.set(-0.45, -YAW, Math.sin(p * 7) * 0.22)
       }
     })
   }
 
-  world.add(g)
-  return (t, dt, beat) => {
+  const still = { low: mergeStatic(st.low), up: mergeStatic(st.up), lungs: mergeStatic(st.lungs) }
+  const low = group(), up = group()
+  low.add(still.low, dyn.low)
+  up.add(still.up, still.lungs, dyn.up)
+  const update = (t, dt, o) => {
     for (const r of riders) r.o.position.y = r.y + uBreath.value * r.w
-    for (const f of ticks) f(t, dt, beat)
+    for (const f of ticks) f(t, dt, o)
   }
+  return { low, up, sea: dyn.sea, still, refs, update }
 }

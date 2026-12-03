@@ -8,23 +8,38 @@
 <body>
   <canvas id="c"></canvas>
 
-  <header class="hero" id="hero">
-    <span class="tag">Денсаулық туралы саяхат</span>
-    <h1 class="logo"><span class="l1">Ұйқыдағы</span><span class="l2">алып</span></h1>
-  </header>
-  <button class="cta" id="go">Саяхатты бастау <i>→</i></button>
+  <div id="show">
+    <header class="hero" id="hero">
+      <span class="tag">Денсаулық туралы саяхат</span>
+      <h1 class="logo"><span class="l1">Ұйқыдағы</span><span class="l2">алып</span></h1>
+    </header>
+    <div class="start" id="start">
+      <button class="cta" id="go-start">Саяхатты бастау <i>→</i></button>
+      <button class="cta second" id="togame">Ойын</button>
+    </div>
 
-  <section class="stop gone" id="stop">
-    <span class="tag" id="stag"></span>
-    <h2 id="stitle"></h2>
-  </section>
+    <section class="stop gone" id="stop">
+      <span class="tag" id="stag"></span>
+      <h2 id="stitle"></h2>
+    </section>
 
-  <nav class="nav gone" id="nav">
-    <button class="arrow" id="prev" aria-label="Артқа">←</button>
-    <div class="dots" id="dots"></div>
-    <span class="num" id="snum"></span>
-    <button class="arrow next" id="next" aria-label="Алға">→</button>
-  </nav>
+    <article class="card gone" id="card">
+      <p class="big"><b id="big"></b> <small id="unit"></small></p>
+      <p id="text"></p>
+      <p class="src" id="src"></p>
+    </article>
+
+    <button class="cta act gone" id="act"><span id="actlabel"></span> <i>→</i></button>
+
+    <nav class="nav gone" id="nav">
+      <button class="arrow" id="prev" aria-label="Артқа">←</button>
+      <div class="dots" id="dots"></div>
+      <span class="num" id="snum"></span>
+      <button class="arrow next" id="next" aria-label="Алға">→</button>
+    </nav>
+  </div>
+
+  <div id="game"></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
