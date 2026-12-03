@@ -1,0 +1,59 @@
+:root {
+  --ink: #2E2346;
+  --cream: #FFF8EE;
+  --y: #FFD43B;
+  --pink: #FF4F9A;
+  --orange: #FF6B3D;
+  --font: 'Nunito Variable', ui-rounded, system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body { font-family: var(--font); color: var(--ink); background: #5FC3CC; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .9s ease; }
+body.ready #c { opacity: 1; }
+
+.tag {
+  display: inline-block; font-weight: 900; font-size: clamp(12px, 1vw, 17px); letter-spacing: .09em; text-transform: uppercase;
+  background: var(--cream); border: 3px solid var(--ink); border-radius: 999px; padding: .45em 1.1em; box-shadow: 0 4px 0 var(--ink);
+  transform: rotate(-2deg);
+}
+
+/* ---------- первый экран ---------- */
+.hero { position: fixed; left: clamp(20px, 3.6vw, 76px); top: clamp(20px, 5vh, 62px); transition: transform .8s cubic-bezier(.7, 0, .2, 1), opacity .5s; pointer-events: none; }
+.hero.gone { transform: translateX(-115%); opacity: 0; }
+.logo { margin: .22em 0 0 -.02em; font-weight: 1000; font-size: clamp(46px, min(7.4vw, 13vh), 150px); line-height: .9; }
+.logo span { display: block; width: max-content; -webkit-text-stroke: .15em var(--ink); paint-order: stroke fill; filter: drop-shadow(0 .085em 0 var(--ink)); }
+.logo .l1 { color: var(--cream); transform: rotate(-3deg); }
+.logo .l2 { color: var(--y); transform: rotate(1.6deg) translate(.5em, .02em); animation: hop 5.4s ease-in-out infinite; }
+@keyframes hop { 0%, 100% { translate: 0 0; } 42% { translate: 0 -.07em; } }
+
+.cta {
+  position: fixed; left: clamp(20px, 3.6vw, 76px); bottom: clamp(22px, 6vh, 70px); pointer-events: auto;
+  display: inline-flex; align-items: center; gap: .7em;
+  background: var(--orange); color: #fff; font-weight: 1000; font-size: clamp(18px, 1.6vw, 28px);
+  border: 3px solid var(--ink); border-radius: 22px; padding: .7em 1.2em; box-shadow: 0 7px 0 var(--ink);
+  text-shadow: 0 2px 0 rgba(46, 35, 70, .35); transition: translate .25s, box-shadow .12s, opacity .35s;
+}
+.cta i { font-style: normal; display: grid; place-items: center; width: 1.55em; height: 1.55em; border-radius: 50%; background: var(--cream); color: var(--ink); border: 3px solid var(--ink); text-shadow: none; }
+.cta:hover { translate: 0 -2px; box-shadow: 0 9px 0 var(--ink); }
+.cta:active { translate: 0 4px; box-shadow: 0 3px 0 var(--ink); }
+.cta.gone { opacity: 0; translate: 0 160%; pointer-events: none; }
+
+/* ---------- остановки ---------- */
+.stop { position: fixed; left: clamp(20px, 3.6vw, 76px); top: clamp(20px, 5vh, 62px); max-width: min(640px, 46vw); animation: pop .7s .75s cubic-bezier(.3, 1.5, .5, 1) both; pointer-events: none; }
+.stop.gone { display: none; }
+.stop h2 {
+  margin-top: .3em; font-weight: 1000; font-size: clamp(34px, min(4.6vw, 8.4vh), 92px); line-height: .98; color: var(--cream);
+  -webkit-text-stroke: .17em var(--ink); paint-order: stroke fill; filter: drop-shadow(0 .08em 0 var(--ink)); text-wrap: balance;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(24px) scale(.92); } }
+
+.nav { position: fixed; left: 50%; bottom: 22px; translate: -50% 0; display: flex; align-items: center; gap: 14px; background: var(--cream); border: 3px solid var(--ink); border-radius: 999px; padding: 8px 10px; box-shadow: 0 5px 0 var(--ink); transition: opacity .4s, translate .5s; }
+.nav.gone { opacity: 0; translate: -50% 140%; pointer-events: none; }
+.nav .arrow { width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--ink); background: var(--y); font-weight: 1000; font-size: 19px; }
+.nav .arrow.next { background: var(--orange); color: #fff; }
+.dots { display: flex; gap: 8px; }
+.dots button { width: 14px; height: 14px; border-radius: 99px; border: 2.5px solid var(--ink); background: #fff; transition: width .3s; }
+.dots button.on { width: 36px; background: var(--pink); }
+.num { font-weight: 1000; font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: center; }

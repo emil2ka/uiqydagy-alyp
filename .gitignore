@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-offline/
+_obrazcy/
+.DS_Store
+*.local
+Ұйқыдағы алып.html
